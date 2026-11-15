@@ -10,7 +10,7 @@ main = "src/index.ts"
 compatibility_date = "2026-09-01"
 
 [vars]
-# Where Bingo Wrapped-style dry streaks get a monster's drop rates
+# Marks a plugin copy (the plugin columns in teams); self mode keeps no dry streaks, so the wiki is never asked
 WIKI_URL = "https://oldschool.runescape.wiki"
 
 [observability]

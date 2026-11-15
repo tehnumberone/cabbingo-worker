@@ -513,9 +513,12 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
   // Only what changed is written: a sync comes with every kill count, skilling count and approval, and rewriting
   // every row each time ran the free plan's 100k rows written a day out within hours (2026-11-12).
   // The Loot Logger and plugin copies (the ones with WIKI_URL) also keep the flips, done sides and plugin columns.
+  // Self-hosted: plugin columns only. Its flips, done sides and drop rates fed Bingo Wrapped's dry streaks, which it
+  // has no site for; the rates alone were most of its rows written (600+ per tile edit, 2026-11-15).
+  const dry = !!env.WIKI_URL && !selfMode(env);
   const [old, oldFlips, oldDone] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM teams WHERE board_id = ?').bind(boardId),
-    ...(env.WIKI_URL
+    ...(dry
       ? [
           env.DB.prepare('SELECT team_id, goal, since FROM flips WHERE board_id = ?').bind(boardId),
           env.DB.prepare('SELECT team_id, goal FROM done WHERE board_id = ?').bind(boardId),
@@ -548,7 +551,7 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
   }
   const keys = new Set(teams.map((t) => t.key));
   for (const r of rows) if (!keys.has(r.key)) writes.push(env.DB.prepare('DELETE FROM teams WHERE key = ?').bind(r.key));
-  if (env.WIKI_URL) {
+  if (dry) {
     // the Loot Logger copy counts the dry streaks: a flipped side only from the team's flip on, so a team that has
     // not flipped it (or took the flip back) keeps no streak for it
     const flips = new Map<string, number>(teams.flatMap((t) => Object.entries(t.flips ?? {}).map(([goal, since]): [string, number] => [`${t.teamId}|${goal}`, since])));
@@ -582,7 +585,7 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
     ctx.waitUntil(Promise.all(moved.map((t) => pushOf(env, boardId, t.teamId).fetch('https://push/board'))).catch((e) => console.error('No push', boardId, e)));
   // ...and fetches the drop rates after it has answered, only when the tiles' items changed since the last fetch
   // (rated): every sync rewrote every rate before, most of a sync's writes (2026-11-12)
-  if (env.WIKI_URL && teams[0]?.goals?.length) {
+  if (dry && teams[0]?.goals?.length) {
     const goals = teams[0].goals;
     const hash = await sha1(JSON.stringify(goals));
     // (a database without the table yet: fetched every time, as before)
@@ -737,7 +740,8 @@ async function pluginKill(env: Env, team: TeamRow, payload: any, time: number, k
   if (!d.extra || !d.playing) return null;
   const rsn = String(payload.playerName);
   const n = killsOf(payload);
-  const counted = d.tally
+  // (self-hosted: no gp lists or dry streaks to keep, and no drop value tile that needs the tally)
+  const counted = d.tally && !selfMode(env)
     ? await addTally(env, team, rsn, Math.round(d.value), sourceKey(lootSource(String(d.extra.source ?? ''))), time, 'loot', d.drop, n).catch(async (e) => {
         if (!keptOnFail) throw e;
         console.error('Tally write failed', team.board_id, rsn, d.value, e);
@@ -745,7 +749,7 @@ async function pluginKill(env: Env, team: TeamRow, payload: any, time: number, k
         return true;
       })
     : false;
-  if (payload.type === 'PET') await addPet(env, team, rsn);
+  if (payload.type === 'PET' && !selfMode(env)) await addPet(env, team, rsn);
   // a batch's value is the sum of kills that were each under a value tile's floor (the plugin sends one over it alone),
   // and its stacks are summed: neither counts for a tile nor makes it a big drop
   const counts = n === 1 && (d.counts || (counted && d.boss));

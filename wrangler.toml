@@ -1,0 +1,38 @@
+# A self-hosted Cabbingo bingo (src/self.ts): this worker on your own Cloudflare account, for the Cabbingo RuneLite
+# plugin, with nothing of cabbingo's site. You make the bingo in the plugin's side panel; your players paste their
+# team's Team URL into the plugin; captains approve drops in the side panel.
+#   npx wrangler d1 create cabbingo-bingo            (put the database_id it prints below)
+#   npx wrangler d1 execute cabbingo-bingo --remote --file=schema.sql
+#   npx wrangler secret put OWNER_PASSCODE   (the passcode the side panel asks for)
+#   npx wrangler deploy
+name = "cabbingo-bingo"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+
+[vars]
+# Where Bingo Wrapped-style dry streaks get a monster's drop rates
+WIKI_URL = "https://oldschool.runescape.wiki"
+
+[observability]
+enabled = true
+# Only console output and errors are kept, not the request each one came with (its IP address among the rest)
+[observability.logs]
+invocation_logs = false
+
+# XP tiles of a bingo with a TempleOSRS competition: its gains, once a minute (src/self.ts selfTemple)
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cabbingo-bingo"
+database_id = "FILL_IN"
+
+# A team's plugins, live: told the moment the team finishes a tile (src/push.ts)
+[[durable_objects.bindings]]
+name = "PUSH"
+class_name = "TeamPush"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TeamPush"]

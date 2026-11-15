@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# wrangler's local state and database copies: bingos, Team URL keys, captain passcodes, Discord webhooks
+.wrangler/
+# your secrets: OWNER_PASSCODE for wrangler dev, Cloudflare API tokens and account ids
+.dev.vars*
+.env*
+*.pem
+*.key

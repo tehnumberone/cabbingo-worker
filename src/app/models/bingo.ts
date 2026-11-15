@@ -441,6 +441,11 @@ export interface Board {
   // Recent activity for drops on Skilling sides (the plugin's fish, ore, logs): 'all' every drop, 'off' none,
   // missing = only the drop that completes the side (user, 2026-11-02: the rest would flood the feed).
   skillingActivity?: 'all' | 'off';
+  // the plugin's Skilling screenshots (25, 50, 75 and 100% of a side) to the team's channel; missing = none, so the
+  // channel keeps only drops and kill count proof (user, 2026-11-15: skilling flooded it)
+  skillShots?: true;
+  // false: no Kill count screenshots (kcMarks) to the team's channel; missing = they go, the tile's proof (user, 2026-11-15)
+  kcShots?: false;
   // Drops come from our Cabbingo plugin (true) or from Dink + Loot Logger (missing). Only with the plugin are there
   // Kill count and Skilling tiles, gear rules on random events and the plugin's checks (user, 2026-11-09): with Dink
   // nothing of the plugin shows and nothing is checked.
@@ -1277,7 +1282,7 @@ export const canViewAs = (perms: Perm[]): boolean => perms.includes('tiles') || 
 
 // The board fields each settings permission covers.
 export const PERM_FIELDS: Partial<Record<Perm, (keyof Board)[]>> = {
-  general: ['title', 'description', 'rules', 'rulesLabel', 'size', 'startDate', 'endDate', 'timezone', 'visibility', 'dropMin', 'shotMin', 'skillingActivity', 'plugin'],
+  general: ['title', 'description', 'rules', 'rulesLabel', 'size', 'startDate', 'endDate', 'timezone', 'visibility', 'dropMin', 'shotMin', 'skillingActivity', 'skillShots', 'kcShots', 'plugin'],
   tiles: ['tiles', 'dailyTiles', 'events', 'petsExcluded'],
   scoring: ['rowBonus', 'columnBonus', 'diagonalBonus', 'flipEnabled', 'flipMode', 'flipDisplay', 'flipLineDouble', 'flipDropsBefore', 'templeosCompetitionId'],
   teams: ['teams', 'effects', 'participants', 'pickOrder', 'pickSequence'],

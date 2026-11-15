@@ -3,8 +3,8 @@
 // self-hosted plugin worker (drop-worker, SELF mode) works it out itself from the bingo it keeps. Keep it
 // dependency-free: both workers import it.
 import {
-  Board, FiredEvent, Progress, Team, Tile, TileSide, bigDrop, cleanGearRules, dayStart, diagonals, doneGoals, dropSide, emptyProgress, firedEffects,
-  hasGearRules, kcGoals, lineBonus, pluginBoard, rsnKey, sameName, skillGoals, skillOf, sourcesOf, teamItems, teamSkill, teamSources, tilesForItem, tilesForValue,
+  Board, FiredEvent, Progress, SkillGoal, activeSide, sideDone, Team, Tile, TileSide, bigDrop, cleanGearRules, dayStart, diagonals, doneGoals, dropSide, emptyProgress, firedEffects,
+  hasGearRules, kcGoals, lineBonus, pluginBoard, rsnKey, sameName, skillGoals, skillOf, sourcesOf, teamItems, teamSkill, teamSources, tilesForItem, tilesForValue, totalPoints,
 } from './bingo';
 import { DinkTeam, DRY_GOALS_MAX, DryGoal } from './dink';
 import { gameIcons } from './temple';
@@ -54,6 +54,8 @@ export function pluginTeams(
 ): DinkTeam[] {
   const teams: DinkTeam[] = [];
   const lower = (items: string[]) => items.map((i) => i.toLowerCase());
+  // no marks, no Skilling screenshots to the team's channel (Board.skillShots)
+  const shots = (goals: SkillGoal[]) => (config.skillShots ? goals : goals.map((g) => ({ ...g, marks: [] })));
   // A tile of the day counts drops during its own day only, and no sync runs when a day changes: the grid goes
   // in items and sources, every tile of the day that is not over yet in later, with its start and end.
   const grid = { ...config, dailyTiles: [] };
@@ -89,6 +91,11 @@ export function pluginTeams(
       // and each diagonal (diag:0 from the top left, diag:1 from the top right) when the bingo has a diagonal bonus
       ...diagonals(config).map((line, i) => ({ id: `diag:${i}`, title: i ? 'Diagonal from the top right' : 'Diagonal from the top left', points: lineBonus(config, line, p, config.diagonalBonus ?? 0) })),
     ].filter((l) => l.points > 0),
+    // every grid tile done: the plugin shows "Bingo completed!" with the team's total in place of the line popups
+    // (user, 2026-11-15). Not for snakes and ladders, which has no grid to fill.
+    ...(config.mode !== 'snakes' && config.tiles.every((t) => { const side = activeSide(t, p[t.id]); return sideDone(side, side === t ? p[t.id]?.front : p[t.id]?.flip); })
+      ? [{ id: 'bingo', title: 'Bingo', points: Math.round(totalPoints(config, p)) }]
+      : []),
   ];
   for (const d of links) {
     const team = config.teams.find((t) => t.id === d.team_id);
@@ -102,7 +109,7 @@ export function pluginTeams(
       end,
       players: team.players.map(rsnKey),
       items: lower(teamItems(grid, progress[d.team_id] ?? {})),
-      skill: teamSkill(grid, progress[d.team_id] ?? {}),
+      skill: shots(teamSkill(grid, progress[d.team_id] ?? {})),
       sources: teamSources(grid, progress[d.team_id] ?? {}),
       later: (config.dailyTiles ?? [])
         .filter((t) => now < dayStart(config, t.day + 1))
@@ -111,7 +118,7 @@ export function pluginTeams(
           to: dayStart(config, t.day + 1),
           items: lower(t.type === 'items' && !skillOf(t) ? t.items ?? [] : []),
           sources: sourcesOf([t]),
-          skill: skillGoals([{ side: t }]),
+          skill: shots(skillGoals([{ side: t }])),
         }))
         .filter((l) => l.items.length || Object.keys(l.sources).length || l.skill.length),
       big: bigDrop(config),
@@ -121,7 +128,7 @@ export function pluginTeams(
         Object.entries(progress[d.team_id] ?? {}).filter(([, p]) => p.flipped).map(([tileId, p]) => [`${tileId}:flip`, p.flippedAt ?? 0])
       ),
       done,
-      kc: config.plugin ? kcGoals(config, progress[d.team_id] ?? {}) : [],
+      kc: config.plugin ? kcGoals(config, progress[d.team_id] ?? {}).map((g) => (config.kcShots === false ? { ...g, marks: [] } : g)) : [],
       events: ruled
         .filter((e) => e.teamId === d.team_id)
         .map((e) => ({ title: (e.title || e.text).slice(0, 100), ...(e.icon && { icon: e.icon }), from: Date.parse(e.start), to: Date.parse(e.start) + e.hours * HOUR, ...cleanGearRules(e) })),

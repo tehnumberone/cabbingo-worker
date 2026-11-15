@@ -20,7 +20,7 @@ export type SelfTile = { type: 'drops' | 'kc' | 'skill' | 'xp'; title: string; i
 export type SelfTeam = { id: string; name: string; players: string[]; webhook?: string };
 // temple: a TempleOSRS competition id. With one, XP tiles count from TempleOSRS only; without, from the plugin only
 // (user, 2026-11-15: never both at once).
-export type SelfForm = { name: string; size: number; start: number; end: number; rowBonus: number; columnBonus: number; temple?: string; tiles: (SelfTile | null)[]; teams: SelfTeam[] };
+export type SelfForm = { name: string; size: number; start: number; end: number; rowBonus: number; columnBonus: number; temple?: string; skillShots?: boolean; kcShots?: boolean; tiles: (SelfTile | null)[]; teams: SelfTeam[] };
 // the skills an XP tile can count, by TempleOSRS number (Overall too)
 const XP_SKILLS = new Map(TEMPLE_SKILLS.filter(([, , group]) => group === 'Skills').map(([n, name]) => [name, n]));
 const GAINED = 'Gained'; // an XP tile's one count, as the site names a TempleOSRS side's
@@ -47,7 +47,7 @@ export function toConfig(f: SelfForm): PluginConfig {
   });
   return {
     title: f.name, description: '', rules: [], size: f.size, startDate: new Date(f.start).toISOString(), endDate: new Date(f.end).toISOString(),
-    rowBonus: f.rowBonus, columnBonus: f.columnBonus, flipEnabled: false, flipMode: 'keep', plugin: true, tiles,
+    rowBonus: f.rowBonus, columnBonus: f.columnBonus, flipEnabled: false, flipMode: 'keep', plugin: true, ...(f.skillShots === true && { skillShots: true as const }), ...(f.kcShots === false && { kcShots: false as const }), tiles,
     teams: f.teams.map((t) => ({ id: t.id, name: t.name, players: t.players })),
   } satisfies Omit<Board, 'teams'> & Pick<PluginConfig, 'teams'>;
 }
@@ -341,17 +341,10 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
         ? await env.DB.prepare('INSERT INTO self_bingos (form, links, updated) VALUES (?, ?, ?) RETURNING id').bind(JSON.stringify(form), JSON.stringify(links), Date.now()).first<{ id: number }>()
         : await env.DB.prepare('UPDATE self_bingos SET form = ?, links = ?, updated = ? WHERE id = ? RETURNING id').bind(JSON.stringify(form), JSON.stringify(links), Date.now(), id).first<{ id: number }>();
     if (gone.length) await env.DB.batch(forget(env, gone));
-    // TempleOSRS on, off or another competition: the XP tiles start over from the new way of counting, so what the
-    // plugin counted and what TempleOSRS counts never add up
-    if (before && (before.form.temple ?? '') !== (temple ?? '')) {
-      const teams = JSON.stringify(links.map((l) => l.teamId));
-      const xpIds = JSON.stringify(form.tiles.flatMap((t, i) => (t?.type === 'xp' ? [`t${i}`] : [])));
-      await env.DB.batch([
-        env.DB.prepare(`DELETE FROM self_progress WHERE team_id IN (SELECT value FROM json_each(?)) AND tile_id IN (SELECT value FROM json_each(?))`).bind(teams, xpIds),
-        env.DB.prepare(`DELETE FROM self_drops WHERE source = 'XP' AND team_id IN (SELECT value FROM json_each(?))`).bind(teams),
-        env.DB.prepare('DELETE FROM self_temple WHERE bingo_id = ?').bind(id),
-      ]);
-    }
+    // TempleOSRS on, off or another competition: only the old competition's copies go. What the plugin counted stays
+    // in self_progress (selfSync lays TempleOSRS over it, never adds), so turning TempleOSRS off brings the XP tiles
+    // back to the plugin's values (user, 2026-11-15)
+    if (before && (before.form.temple ?? '') !== (temple ?? '')) await env.DB.prepare('DELETE FROM self_temple WHERE bingo_id = ?').bind(id).run();
     await selfSync(env, ctx, row!.id);
     return json({ id: row!.id, form, links });
   }
@@ -425,7 +418,8 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
     const progress = (await progressOf(env, [link.teamId]))[link.teamId] ?? {};
     const [pending, done] = await env.DB.batch([
       env.DB.prepare(`SELECT * FROM self_drops WHERE team_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 100`).bind(link.teamId),
-      env.DB.prepare(`SELECT * FROM self_drops WHERE team_id = ? AND status != 'pending' AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 200`).bind(link.teamId),
+      // the plugin's XP entries rest while TempleOSRS counts (they come back when it is turned off)
+      env.DB.prepare(`SELECT * FROM self_drops WHERE team_id = ? AND status != 'pending' AND reviewed_at IS NOT NULL AND (? = 0 OR source IS NOT 'XP') ORDER BY reviewed_at DESC LIMIT 200`).bind(link.teamId, s.form.temple ? 1 : 0),
     ]);
     const drop = (d: DropRow) => {
       const tiles = (JSON.parse(d.items) as Drop[]).map((i) => tilesForItem(config, progress, i.name, d.created, d.source).map((t) => ({ id: t.id, title: t.title })));
@@ -456,6 +450,7 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
     if (!input || !Number.isInteger(input.id) || !['approve', 'deny', 'undo'].includes(input.action)) return json({ error: 'Bad request' }, 400);
     const d = await env.DB.prepare('SELECT * FROM self_drops WHERE id = ? AND team_id = ?').bind(input.id, link.teamId).first<DropRow>();
     if (!d || (input.action === 'undo') === (d.status === 'pending')) return json({ error: 'This drop was reviewed already' }, 409);
+    if (d.source === 'XP' && s.form.temple) return json({ error: 'TempleOSRS counts the XP of this bingo' }, 400);
     const config = toConfig(s.form);
     const progress = (await progressOf(env, [link.teamId]))[link.teamId] ?? {};
     const now = Date.now();

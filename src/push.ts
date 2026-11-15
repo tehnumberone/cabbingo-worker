@@ -34,4 +34,13 @@ export class TeamPush extends DurableObject {
 
   // the plugins have nothing to say here
   async webSocketMessage() {}
+
+  // answer a plugin's close (logout, hop) with a close frame, else the socket just ends and OkHttp logs an EOFException
+  async webSocketClose(ws: WebSocket) {
+    try {
+      ws.close(1000);
+    } catch {
+      // closed already (the runtime answered it)
+    }
+  }
 }

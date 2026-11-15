@@ -11,7 +11,7 @@ import ITEMS from '../public/osrs-items.json';
 import DROP_TABLES from '../public/drop-tables.json';
 import { discordImageLink, discordWebhookOk } from './app/models/dink';
 import { PluginConfig, pluginTeams, withWaiting, WaitingSub } from './app/models/plugin-teams';
-import { TEMPLE_SKILLS } from './app/models/temple';
+import { RAID_MODES, TEMPLE_SKILLS } from './app/models/temple';
 import { secretOk } from './secret';
 import { saveTeams, type Env } from './index';
 
@@ -365,7 +365,7 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
   // The names the side panel suggests, the same lists as the site's tile editor: items (name -> id) and the bosses,
   // raids and monsters a Kill count tile can count. Public data, read once per panel.
   if (p === '/self/names' && req.method === 'GET')
-    return Response.json({ items: ITEMS, monsters: Object.keys(DROP_TABLES).sort() }, { headers: { 'Cache-Control': 'public, max-age=86400' } });
+    return Response.json({ items: ITEMS, monsters: [...Object.keys(DROP_TABLES), ...RAID_MODES].sort() }, { headers: { 'Cache-Control': 'public, max-age=86400' } });
 
   // A captain's proof for one of the team's tiles (a player on mobile has no plugin): a screenshot link and what it
   // shows, counted at once like an approval. It lands under Reviewed, where Undo takes it off again.

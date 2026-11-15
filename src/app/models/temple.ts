@@ -58,6 +58,10 @@ export const LOOT_NAME: Readonly<Record<string, string>> = {
 };
 export const lootName = (templeName: string): string => LOOT_NAME[templeName] ?? templeName;
 
+// A Kill count tile can count a raid's harder mode on its own (the plugin reads the mode from the raid's completion
+// message, Kills.java RAID_MODES; the chest still counts for the raid too). Names as RuneLite's hiscores give them.
+export const RAID_MODES: readonly string[] = ['Chambers of Xeric Challenge Mode', 'Theatre of Blood Hard Mode', 'Tombs of Amascut Expert Mode'];
+
 // Loot that comes out of a chest or a reward screen: the OSRS Wiki page that holds its drop table, or the pages of a
 // boss that is two (the Royal Titans: you take one titan's loot). Every other boss is documented under its own name.
 export const DROPS_PAGE: Readonly<Record<string, string | string[]>> = {

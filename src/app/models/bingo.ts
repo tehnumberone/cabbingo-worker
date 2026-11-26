@@ -1380,7 +1380,7 @@ export function sideDone(side: TileSide, p?: SideProgress): boolean {
 // bonus: the tiles of the day not yet over, with their day's from and to (the plugin worker's GET leaves out the ones
 // still to come, as no sync runs when a day starts); events: the team's random events not yet over, manual and fired.
 export function pluginBoard(
-  board: ScoredBoard & Pick<Board, 'startDate' | 'effects' | 'events'> & { teams: Pick<Team, 'id' | 'name'>[] },
+  board: ScoredBoard & Pick<Board, 'startDate' | 'effects' | 'events' | 'flipDisplay'> & { teams: Pick<Team, 'id' | 'name'>[] },
   progress: Record<string, Record<string, Progress>>,
   waiting: Record<string, Record<string, Progress>>,
   teamId: string,
@@ -1435,10 +1435,40 @@ export function pluginBoard(
       .filter((e) => e.teamId === teamId && now < effectEnd(e))
       .slice(0, 10)
       .map((e) => ({ title: (e.title ?? '').slice(0, 100), text: e.text.slice(0, 300), from: Date.parse(e.start), to: effectEnd(e) })),
-    teams: board.teams.slice(0, 50).map((t) => ({ name: t.name.slice(0, 50), points: totalPoints(board, progress[t.id] ?? {}), ...(t.id === teamId && { own: true as const }) })),
+    // id: a click on a team in the plugin's Standings asks for that team's board (viewedBoard)
+    teams: board.teams.slice(0, 50).map((t) => ({ id: t.id.slice(0, 50), name: t.name.slice(0, 50), points: totalPoints(board, progress[t.id] ?? {}), ...(t.id === teamId && { own: true as const }) })),
+    // every team reads every flipped side (Board.flipDisplay); else viewedBoard hides another team's flips
+    ...(board.flipDisplay === 'everyone' && { flipsOpen: true as const }),
   };
 }
 export type PluginBoard = ReturnType<typeof pluginBoard>;
+
+// Another team's in-game board as a team's plugin may see it (GET /plugin/<key>/board/<team>): its grid, its tiles of
+// the day that have started (with its progress on them) and its random events (user, 2026-11-26: see how far the other
+// team is and what it must follow). A side it flipped that the viewer's own team has not flipped too reads "Flipped
+// tile" with its points and done only, the rule hideFlips follows on the site; open (flipDisplay everyone, or the bingo
+// has ended) shows every side.
+type PluginTile = PluginBoard['tiles'][number];
+export function viewedBoard(
+  own: Pick<PluginBoard, 'tiles'> & Partial<Pick<PluginBoard, 'bonus'>>,
+  other: Pick<PluginBoard, 'size' | 'rowBonus' | 'columnBonus' | 'tiles'> & Partial<Pick<PluginBoard, 'bonus' | 'events'>>,
+  open: boolean,
+  now = Date.now(),
+) {
+  const mine = new Set([...own.tiles, ...(own.bonus ?? [])].filter((t) => t.flipped).map((t) => t.id));
+  const shown = (t: PluginTile): PluginTile =>
+    !t.flipped || open || mine.has(t.id)
+      ? t
+      : { id: t.id, title: FLIPPED_TILE.title, points: t.points, img: '', have: 0, need: 0, ...(t.done && { done: true as const }), flipped: true };
+  return {
+    size: other.size,
+    rowBonus: other.rowBonus,
+    columnBonus: other.columnBonus,
+    tiles: other.tiles.map(shown),
+    bonus: (other.bonus ?? []).filter((b) => b.from <= now).map((b) => ({ ...shown(b), from: b.from, to: b.to })),
+    events: other.events ?? [],
+  };
+}
 
 // A side's rules as the board's panel lists them (TileInfo.allRules), in plain lines for the game: no colour tags,
 // no "* " bullet marks. At most 20 lines of 200 characters.

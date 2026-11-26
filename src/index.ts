@@ -16,7 +16,7 @@
 //
 // A fourth copy (wrangler.backup.toml, its own account) keeps the posts the other two could not count because
 // their database failed (keep), and hands them back to them (/replay) every minute until they are counted.
-import { ANY_PET, PVP, gearRulesOk, isSkill, itemKey, rsnKey, sourceKey, WRAP_NUMBER_ITEMS_MAX, WRAP_NUMBERS_MAX, WrapNumberCounts } from './app/models/bingo';
+import { ANY_PET, PVP, gearRulesOk, isSkill, itemKey, rsnKey, sourceKey, viewedBoard, WRAP_NUMBER_ITEMS_MAX, WRAP_NUMBERS_MAX, WrapNumberCounts } from './app/models/bingo';
 import { canGive, DinkTeam, DRY_GOALS_MAX, DryGoal, discordImageLink, discordWebhookOk, killStats, LootPost, lootLoggerPost, lootSource, matchSql } from './app/models/dink';
 import { BOSS_BY_SOURCE, SOURCE_BY_PAGE } from './app/models/temple';
 import { BOSS_UNIQUES } from './boss-uniques';
@@ -208,7 +208,23 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     // a tile of the day stays secret until its day (the plugin asks again within five minutes of it)
     const board = team.board ? JSON.parse(team.board) : null;
     if (board?.bonus) board.bonus = board.bonus.filter((b: { from: number }) => b.from <= Date.now());
-    return json({ start: team.starts, end: team.ends, items, skill, sources, big: team.big, finished: JSON.parse(team.finished ?? '[]'), name: team.name ?? '', kc: JSON.parse(team.kc ?? '[]'), events: JSON.parse(team.events ?? '[]'), board, uniques: UNIQUES, rev: await teamRev(team), ...(selfMode(env) && { xp: await selfXpGoals(env, team.board_id, team.team_id) }) });
+    // offTeam: the bingo runs and the logged-in player (?rsn=) is not on the team's list, so nothing they do counts. The
+    // plugin says so in chat at login; it shows its own kills on the board before the server has them (user, 2026-11-22)
+    const rsn = new URL(req.url).searchParams.get('rsn');
+    const offTeam = !!rsn && Date.now() >= team.starts && Date.now() <= team.ends && !wants(team, Date.now()).playing(rsn);
+    return json({ offTeam, start: team.starts, end: team.ends, items, skill, sources, big: team.big, finished: JSON.parse(team.finished ?? '[]'), name: team.name ?? '', kc: JSON.parse(team.kc ?? '[]'), events: JSON.parse(team.events ?? '[]'), board, uniques: UNIQUES, rev: await teamRev(team), ...(selfMode(env) && { xp: await selfXpGoals(env, team.board_id, team.team_id) }) });
+  }
+
+  // Another team's board, for a click on it in the plugin's Standings (viewedBoard: its flips the viewer may not read
+  // stay "Flipped tile"); lines: its done rows and columns with their points. 404 when that team has no plugin link.
+  if ((g = p.match(/^\/plugin\/([\w-]+)\/board\/([^/]{1,50})$/)) && req.method === 'GET') {
+    const viewer = await env.DB.prepare('SELECT board_id, ends, board FROM teams WHERE key = ?').bind(g[1]).first<Pick<TeamRow, 'board_id' | 'ends' | 'board'>>();
+    const other = viewer?.board && await env.DB.prepare('SELECT board, finished FROM teams WHERE board_id = ? AND team_id = ?').bind(viewer.board_id, decodeURIComponent(g[2])).first<Pick<TeamRow, 'board' | 'finished'>>();
+    if (!viewer?.board || !other || !other.board) return json({ error: 'Not found' }, 404);
+    const own = JSON.parse(viewer.board);
+    const lines = Object.fromEntries((JSON.parse(other.finished ?? '[]') as { id: string; points?: number; wait?: true }[])
+      .filter((f) => /^(row|col):/.test(f.id) && !f.wait).map((f) => [f.id, f.points ?? 0]));
+    return json({ ...viewedBoard(own, JSON.parse(other.board), !!own.flipsOpen || Date.now() > viewer.ends), lines });
   }
 
   // A plugin's live line (push.ts): told when the team finishes a side, so it asks for its team at once
@@ -710,7 +726,8 @@ function boardOk(b: any): boolean {
   return !!b && Number.isInteger(b.size) && b.size >= 1 && b.size <= 10 && [b.rowBonus, b.columnBonus].every((v) => v === undefined || count(v)) &&
     Array.isArray(b.tiles) && b.tiles.length === b.size * b.size && b.tiles.every(tile) &&
     list(b.bonus, 60, tile) && list(b.events, 10, (e) => text(e?.title, 100) && text(e.text, 300)) &&
-    Array.isArray(b.teams) && b.teams.length <= 50 && b.teams.every((t: any) => text(t?.name, 50) && count(t.points) && (t.own === undefined || t.own === true));
+    (b.flipsOpen === undefined || b.flipsOpen === true) &&
+    Array.isArray(b.teams) && b.teams.length <= 50 && b.teams.every((t: any) => text(t?.name, 50) && count(t.points) && (t.own === undefined || t.own === true) && (t.id === undefined || text(t.id, 50)));
 }
 
 // A short fingerprint of what our plugin keeps of its team (GET /plugin/key): it changes with every sync that changes it.

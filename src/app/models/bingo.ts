@@ -1124,7 +1124,7 @@ export function pointsMvp(players: { name: string; points: number }[], participa
 }
 
 // Every skill or boss a board's TempleOSRS tiles count. They all read the board's one competition
-// (templeosCompetitionId, on the Scoring tab): TempleOSRS gives a competition's gains for any skill.
+// (templeosCompetitionId, on the General tab): TempleOSRS gives a competition's gains for any skill.
 export const templeSkills = (board: Pick<Board, 'tiles' | 'dailyTiles'>): number[] => [...new Set(allSides(board).flatMap(sideSkills))];
 
 // A TempleOSRS side counts one; a side with options counts one per TempleOSRS group.
@@ -1282,9 +1282,9 @@ export const canViewAs = (perms: Perm[]): boolean => perms.includes('tiles') || 
 
 // The board fields each settings permission covers.
 export const PERM_FIELDS: Partial<Record<Perm, (keyof Board)[]>> = {
-  general: ['title', 'description', 'rules', 'rulesLabel', 'size', 'startDate', 'endDate', 'timezone', 'visibility', 'dropMin', 'shotMin', 'skillingActivity', 'skillShots', 'kcShots', 'plugin'],
+  general: ['title', 'description', 'rules', 'rulesLabel', 'size', 'startDate', 'endDate', 'timezone', 'visibility', 'dropMin', 'shotMin', 'skillingActivity', 'skillShots', 'kcShots', 'plugin', 'templeosCompetitionId'],
   tiles: ['tiles', 'dailyTiles', 'events', 'petsExcluded'],
-  scoring: ['rowBonus', 'columnBonus', 'diagonalBonus', 'flipEnabled', 'flipMode', 'flipDisplay', 'flipLineDouble', 'flipDropsBefore', 'templeosCompetitionId'],
+  scoring: ['rowBonus', 'columnBonus', 'diagonalBonus', 'flipEnabled', 'flipMode', 'flipDisplay', 'flipLineDouble', 'flipDropsBefore'],
   teams: ['teams', 'effects', 'participants', 'pickOrder', 'pickSequence'],
   prize: ['buyIn', 'donations', 'buyInFrom'],
   theme: ['theme'],
@@ -2090,7 +2090,9 @@ export function validateBoard(b: Board): string | null {
   }
   // The worker fetches each one when a board opens, and the free plan allows 50 fetches per request.
   if (templeSkills(b).length > 20) return 'A board can count at most 20 different TempleOSRS skills and bosses';
-  if (templeSkills(b).length && !b.templeosCompetitionId) return 'TempleOSRS tiles need the competition ID on the Scoring tab';
+  // a square counts from when the team landed on it, TempleOSRS only gives the whole competition
+  if (b.mode === 'snakes' && templeSkills(b).length) return 'Snakes and ladders has no TempleOSRS squares';
+  if (templeSkills(b).length && !b.templeosCompetitionId) return 'TempleOSRS tiles need the competition ID on the General tab';
   if (b.petsExcluded !== undefined && (!Array.isArray(b.petsExcluded) || b.petsExcluded.length > 100 || b.petsExcluded.some((p) => typeof p !== 'string' || !p.trim() || p.length > 100)))
     return 'Pets that do not count must be at most 100 names';
   // (Dink keeps both as a Java int)

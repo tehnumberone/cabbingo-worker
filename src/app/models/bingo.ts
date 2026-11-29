@@ -138,18 +138,22 @@ export function kcGoals(board: Pick<Board, 'tiles' | 'dailyTiles' | 'startDate' 
   return tiles.flatMap((t) => {
     const p = progress[t.id];
     const side = p?.flipped && t.flip ? t.flip : t;
-    if (side.type !== 'kc' || !side.killsFrom || sideDone(side, p?.flipped && t.flip ? p.flip : p?.front)) return [];
+    const sp = side === t ? p?.front : p?.flip;
+    if (sideDone(side, sp)) return [];
     const id = side === t ? t.id : `${t.id}:flip`;
-    const left = side.amount - sideObtained(side, side === t ? p?.front : p?.flip);
     const day = (t as Tile & Partial<DailyTile>).day;
     const when = day === undefined ? {} : { from: dayStart(board, day), to: dayStart(board, day + 1) };
-    return [{ id, title: side.title.slice(0, 100), source: side.killsFrom, left, marks: kcMarks(side.amount, left), ...(side.food && { food: side.food }), ...(side.potions && { potions: side.potions }), ...cleanGearRules(side), ...when }];
+    return killGoals(side).flatMap((g) => {
+      const left = g.amount - (Number(sp?.obtained.find((o) => o.name === g.entry)?.obtained) || 0);
+      if (left <= 0) return []; // an "and" option whose kills are in
+      return [{ id: g.entry === TOTAL_ENTRY ? id : `${id}#${g.from}`, title: side.title.slice(0, 100), source: g.from, left, marks: kcMarks(g.amount, left), ...(side.food && { food: side.food }), ...(side.potions && { potions: side.potions }), ...cleanGearRules(side), ...when }];
+    });
   });
 }
 
-// The tile a kill count side id names: a grid tile, or a tile of the day while its day runs. undefined: none.
+// The tile a kill count goal's id names (a side's id, with #source for one of its options): a grid tile, or a tile of the day while its day runs. undefined: none.
 export function kcTile(board: Pick<Board, 'tiles' | 'dailyTiles' | 'startDate'>, id: string, now = Date.now()): Tile | DailyTile | undefined {
-  const tileId = id.replace(/:flip$/, '');
+  const tileId = id.replace(/#.*$/, '').replace(/:flip$/, '');
   return board.tiles.find((t) => t.id === tileId) ?? board.dailyTiles?.find((t) => t.id === tileId && dayStart(board, t.day) <= now && now < dayStart(board, t.day + 1));
 }
 
@@ -165,6 +169,7 @@ export function foodText(rule?: FoodRule, any = 'Any food', none = 'No food'): s
 // TempleOSRS (templeSkill is set): count of that skill or boss, gained in the board's competition; no items.
 // With it a tile can be "a Voidwaker blade or 500 Venenatis kills": two options, one of each kind.
 // Drop value (valueFrom is set): count gp in drops from that source; no items, valueItems is its drop table.
+// Kills (killsFrom is set): count kills the Cabbingo plugin saw of that source; no items (2026-11-28).
 export interface ItemGroup {
   count: number;
   items: string[];
@@ -172,6 +177,7 @@ export interface ItemGroup {
   templeSkill?: number;
   valueFrom?: string;
   valueItems?: string[];
+  killsFrom?: string;
 }
 
 // Loot from other players. Dink has no drop table to post it by, only its minimum value, so a PvP goal is one
@@ -217,6 +223,19 @@ const valueGoals = (s: TileSide): ValueGoal[] =>
 
 // The smallest drop that counts for a goal: anything from a boss, a loot key close to the goal from PvP.
 const valueFloor = (g: ValueGoal) => (sourceKey(g.from) === 'pvp' ? Math.max(0, g.amount - PVP_SLACK) : 0);
+
+// A kills group's count travels with the side's other counts, under this name.
+const KILLS = 'Kills:';
+export const killsEntry = (from: string) => KILLS + from;
+// The kill goals of a side: a kill count side itself, or its options' kills, a source in two options once.
+export const killGoals = (s: TileSide): { from: string; amount: number; entry: string }[] => {
+  if (s.type === 'kc') return s.killsFrom ? [{ from: s.killsFrom, amount: s.amount, entry: TOTAL_ENTRY }] : [];
+  const most = new Map<string, number>();
+  for (const g of (s.options ?? []).flat()) if (g.killsFrom) most.set(g.killsFrom, Math.max(g.count, most.get(g.killsFrom) ?? 0));
+  return [...most].map(([from, amount]) => ({ from, amount, entry: killsEntry(from) }));
+};
+// The entries a side's kills groups keep their count under, like valueEntries.
+export const killEntries = (side: TileSide): string[] => killGoals(side).filter((g) => g.entry !== TOTAL_ENTRY).map((g) => g.entry);
 
 // The entries a side's value groups keep their gp under, so a page that rebuilds a side's counts can carry them along.
 export const valueEntries = (side: TileSide): string[] => [
@@ -339,6 +358,7 @@ export interface Activity {
   items?: { name: string; quantity: number }[];
   gp?: number;
   done?: boolean;
+  from?: number; // ms: the first drop of a gp session (gp is their sum, at the last one)
   at: number; // ms
 }
 
@@ -1301,7 +1321,7 @@ export function mergeAllowed<T extends object>(stored: T, incoming: T, perms: Pe
 // Of any: the group counts its items together, never past its own number.
 // Of each: every item counts up to its own number.
 export function groupObtained(group: ItemGroup, p?: SideProgress): number {
-  const entry = group.templeSkill !== undefined ? templeEntry(group.templeSkill) : group.valueFrom ? valueEntry(group.valueFrom) : undefined;
+  const entry = group.templeSkill !== undefined ? templeEntry(group.templeSkill) : group.valueFrom ? valueEntry(group.valueFrom) : group.killsFrom ? killsEntry(group.killsFrom) : undefined;
   if (entry) {
     const gained = p?.obtained.find((o) => o.name === entry)?.obtained;
     return Math.min(group.count, Number(gained) || 0);
@@ -1325,6 +1345,7 @@ export const groupAmount = (group: ItemGroup): number => {
 // A TempleOSRS group reads "Venenatis kills": templeGroupLabel in models/temple.ts, which knows the names.
 export function groupLabel(group: ItemGroup): string {
   if (group.valueFrom) return valueLabel(group.valueFrom, group.count);
+  if (group.killsFrom) return `${group.count.toLocaleString()} ${group.killsFrom} kill${group.count === 1 ? '' : 's'}`;
   const need = group.need;
   if (group.items.length === 1) return `${groupAmount(group).toLocaleString()} of`;
   if (!need) return `${group.count.toLocaleString()} of any`;
@@ -1634,7 +1655,7 @@ export function progressGain(tile: Tile, prev: Progress, next: Progress): Pick<A
   const up = (after?.obtained ?? [])
     .map((o) => ({ name: o.name, quantity: (Number(o.obtained) || 0) - (had.get(o.name) ?? 0) }))
     .filter((o) => o.quantity > 0 && !o.name.startsWith('TempleOSRS:'));
-  const items = up.filter((o) => !o.name.startsWith('Drop value:'));
+  const items = up.filter((o) => !o.name.startsWith('Drop value:')).map((o) => (o.name.startsWith(KILLS) ? { ...o, name: `${o.name.slice(KILLS.length)} kill` } : o));
   const gp = up.reduce((sum, o) => sum + (o.name.startsWith('Drop value:') ? o.quantity : 0), 0);
   const done = !sideDone(side, before) && sideDone(side, after);
   if (!items.length && !gp && !done) return null;
@@ -1669,11 +1690,18 @@ export function activityText(a: Pick<Activity, 'kind' | 'items' | 'gp' | 'done'>
 }
 
 // "just now", "12 min ago", "3 hours ago", "Yesterday 23:41", "5 Oct 14:05": when an entry of Recent activity happened.
-export function activityWhen(ms: number, now = Date.now()): string {
+// A gp session (from): "Today 12:00 - starting from Today 05:00".
+export function activityWhen(ms: number, now = Date.now(), from?: number): string {
+  if (from) return `${activityDay(ms, now)} - starting from ${activityDay(from, now)}`;
   const min = Math.floor((now - ms) / 60_000);
   if (min < 1) return 'just now';
   if (min < 60) return `${min} min ago`;
   if (min < 6 * 60) return `${Math.floor(min / 60)} hour${min < 120 ? '' : 's'} ago`;
+  return activityDay(ms, now);
+}
+
+// "Today 14:05", "Yesterday 23:41", "5 Oct 14:05"
+function activityDay(ms: number, now: number): string {
   const date = new Date(ms);
   if (new Date(now - DAY).toDateString() === date.toDateString())
     return 'Yesterday ' + date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -1841,7 +1869,9 @@ const validOptions = (options: ItemGroup[][]) =>
             ? g.valueFrom === undefined && g.items.length === 0 && Number.isInteger(g.templeSkill) && g.templeSkill >= 0 && g.templeSkill < 1000
             : g.valueFrom !== undefined
               ? g.items.length === 0 && validValue(g.valueFrom, g.valueItems)
-              : g.items.length >= 1) &&
+              : g.killsFrom !== undefined
+                ? g.items.length === 0 && typeof g.killsFrom === 'string' && !!g.killsFrom.trim() && g.killsFrom.length <= 100
+                : g.items.length >= 1) &&
           g.items.every((i) => typeof i === 'string') &&
           (g.need === undefined || g.items.every((i) => Number.isInteger(g.need![i]) && g.need![i] >= 1))
       ) &&

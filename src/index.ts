@@ -22,7 +22,7 @@ import { BOSS_BY_SOURCE, SOURCE_BY_PAGE } from './app/models/temple';
 import { BOSS_UNIQUES } from './boss-uniques';
 import { secretOk } from './secret';
 import { TeamPush } from './push';
-import { selfKc, selfMode, selfReport, selfRoute, selfTemple, selfXp, selfXpGoals } from './self';
+import { selfKc, selfMode, selfNames, selfReport, selfRoute, selfTemple, selfXp, selfXpGoals } from './self';
 
 // the plugin copy's Durable Object (wrangler.plugin.toml, and the Loot Logger copy's from before); the others export it unused
 export { TeamPush };
@@ -86,6 +86,17 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (selfMode(env)) {
     const own = await selfRoute(req, env, ctx, p);
     if (own) return own;
+  } else if (p === '/self/names' && req.method === 'GET') return selfNames();
+  // A captain's side panel on a bingo of the site: the main worker knows the team by its captain code (/dink/review, /dink/proof)
+  else if ((p === '/self/review' && (req.method === 'GET' || req.method === 'POST')) || (p === '/self/proof' && req.method === 'POST')) {
+    const code = /^Bearer ([\w-]{43})$/.exec(req.headers.get('Authorization') ?? '')?.[1];
+    if (!code) return json({ error: 'Wrong captain code' }, 401);
+    const r = await fetch(`${env.MAIN_URL}${p.replace('/self/', '/dink/')}`, {
+      method: req.method,
+      headers: { Authorization: `Bearer ${env.DINK_SECRET}`, 'X-Captain': code, 'Content-Type': 'application/json' },
+      ...(req.method === 'POST' && { body: (await req.text()).slice(0, 20_000) }),
+    });
+    return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json' } });
   }
 
   // The main worker replaces a board's teams. An empty list removes the board.
@@ -97,7 +108,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const skillOk = (v: unknown) => Array.isArray(v) && v.length <= 2000 && v.every((g) => strings(g?.items) && Number.isFinite(g.left));
     const numbers = (v: unknown) => !!v && typeof v === 'object' && Object.values(v).every((n) => Number.isFinite(n));
     const ok = (t: DinkTeam) =>
-      typeof t?.key === 'string' && t.key.length >= 20 && typeof t.teamId === 'string' && discordWebhookOk(t.webhook) &&
+      // view:<board>:<team>: a team without a Team URL, only there for its board in the plugin's Standings
+      typeof t?.key === 'string' && typeof t.teamId === 'string' && (t.key.startsWith('view:') ? t.webhook === '' : t.key.length >= 20 && discordWebhookOk(t.webhook)) &&
       (t.logWebhook === undefined || discordWebhookOk(t.logWebhook)) && Number.isFinite(t.big) &&
       Number.isFinite(t.start) && Number.isFinite(t.end) && strings(t.players) && strings(t.items) && (t.skill === undefined || skillOk(t.skill)) && numbers(t.sources) &&
       Array.isArray(t.later) && t.later.every((l) => Number.isFinite(l?.from) && Number.isFinite(l.to) && strings(l.items) && numbers(l.sources) && (l.skill === undefined || skillOk(l.skill))) &&
@@ -211,17 +223,23 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     // offTeam: the bingo runs and the logged-in player (?rsn=) is not on the team's list, so nothing they do counts. The
     // plugin says so in chat at login; it shows its own kills on the board before the server has them (user, 2026-11-22)
     const rsn = new URL(req.url).searchParams.get('rsn');
+    // onTeam: the same without the dates, for the chat line that says the player is set up right and the welcome popup
+    const onTeam = !!rsn && (JSON.parse(team.players) as string[]).includes(rsnKey(rsn));
     const offTeam = !!rsn && Date.now() >= team.starts && Date.now() <= team.ends && !wants(team, Date.now()).playing(rsn);
-    return json({ offTeam, start: team.starts, end: team.ends, items, skill, sources, big: team.big, finished: JSON.parse(team.finished ?? '[]'), name: team.name ?? '', kc: JSON.parse(team.kc ?? '[]'), events: JSON.parse(team.events ?? '[]'), board, uniques: UNIQUES, rev: await teamRev(team), ...(selfMode(env) && { xp: await selfXpGoals(env, team.board_id, team.team_id) }) });
+    // a snakes and ladders board goes out as snakes: a plugin from before it would draw its one square as a grid
+    const snakes = !!board?.snakes;
+    return json({ onTeam, offTeam, mode: snakes ? 'Snakes and ladders' : 'Bingo', start: team.starts, end: team.ends, items, skill, sources, big: team.big, finished: JSON.parse(team.finished ?? '[]'), name: team.name ?? '', kc: JSON.parse(team.kc ?? '[]'), events: JSON.parse(team.events ?? '[]'), board: snakes ? null : board, ...(snakes && { snakes: board }), uniques: UNIQUES, rev: await teamRev(team), ...(selfMode(env) && { xp: await selfXpGoals(env, team.board_id, team.team_id) }) });
   }
 
   // Another team's board, for a click on it in the plugin's Standings (viewedBoard: its flips the viewer may not read
-  // stay "Flipped tile"); lines: its done rows and columns with their points. 404 when that team has no plugin link.
+  // stay "Flipped tile"); lines: its done rows and columns with their points.
   if ((g = p.match(/^\/plugin\/([\w-]+)\/board\/([^/]{1,50})$/)) && req.method === 'GET') {
     const viewer = await env.DB.prepare('SELECT board_id, ends, board FROM teams WHERE key = ?').bind(g[1]).first<Pick<TeamRow, 'board_id' | 'ends' | 'board'>>();
     const other = viewer?.board && await env.DB.prepare('SELECT board, finished FROM teams WHERE board_id = ? AND team_id = ?').bind(viewer.board_id, decodeURIComponent(g[2])).first<Pick<TeamRow, 'board' | 'finished'>>();
     if (!viewer?.board || !other || !other.board) return json({ error: 'Not found' }, 404);
     const own = JSON.parse(viewer.board);
+    // snakes and ladders: every team's square and rolls are open to all, as on the site
+    if (own.snakes) return json({ ...JSON.parse(other.board), lines: {} });
     const lines = Object.fromEntries((JSON.parse(other.finished ?? '[]') as { id: string; points?: number; wait?: true }[])
       .filter((f) => /^(row|col):/.test(f.id) && !f.wait).map((f) => [f.id, f.points ?? 0]));
     return json({ ...viewedBoard(own, JSON.parse(other.board), !!own.flipsOpen || Date.now() > viewer.ends), lines });
@@ -544,7 +562,7 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
   const rows = old.results as TeamRow[];
   // the sides each team had finished before, so its plugins hear of a new one at once (push.ts)
   const before = env.PUSH ? new Map(rows.map((r) => [r.team_id, new Set((JSON.parse(r.finished) as { id: string }[]).map((f) => f.id))])) : null;
-  const boardBefore = env.PUSH ? new Map(rows.map((r) => [r.team_id, r.board])) : null;
+  const changed = new Set<string>(); // the keys of teams this copy had that are not the same any more
   const byKey = new Map(rows.map((r) => [r.key, r as Record<string, unknown>]));
   const writes: D1PreparedStatement[] = [];
   for (const t of teams) {
@@ -559,6 +577,7 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
     const had = byKey.get(t.key);
     const cols = Object.keys(row).filter((c) => !had || had[c] !== row[c]);
     if (had && !cols.length) continue;
+    if (had) changed.add(t.key);
     writes.push(
       had
         ? env.DB.prepare(`UPDATE teams SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE key = ?`).bind(...cols.map((c) => row[c]), t.key)
@@ -592,11 +611,11 @@ export async function saveTeams(env: Env, ctx: ExecutionContext, boardId: number
   }
   const written = writes.length ? (await env.DB.batch(writes)).reduce((n, r) => n + (r.meta.rows_written ?? 0), 0) : 0;
   // (a team new to this copy has nothing to pop up: its plugins read the finished sides when they log in)
-  const news = teams.filter((t) => before?.get(t.teamId) && (t.finished ?? []).some((f) => !before.get(t.teamId)!.has(f.id)));
+  const news = teams.filter((t) => !t.key.startsWith('view:') && before?.get(t.teamId) && (t.finished ?? []).some((f) => !before.get(t.teamId)!.has(f.id)));
   if (env.PUSH && news.length)
     ctx.waitUntil(Promise.all(news.map((t) => pushOf(env, boardId, t.teamId).fetch('https://push/finished'))).catch((e) => console.error('No push', boardId, e)));
-  // a team whose in-game board changed otherwise (a count, a teammate's points): its open boards refetch at once
-  const moved = teams.filter((t) => !news.includes(t) && boardBefore?.has(t.teamId) && boardBefore.get(t.teamId) !== (t.board ? JSON.stringify(t.board) : null));
+  // a team that changed otherwise (a count, a teammate's points, the bingo's dates or players): its plugins refetch at once
+  const moved = teams.filter((t) => changed.has(t.key) && !t.key.startsWith('view:') && !news.includes(t));
   if (env.PUSH && moved.length)
     ctx.waitUntil(Promise.all(moved.map((t) => pushOf(env, boardId, t.teamId).fetch('https://push/board'))).catch((e) => console.error('No push', boardId, e)));
   // ...and fetches the drop rates after it has answered, only when the tiles' items changed since the last fetch
@@ -720,9 +739,18 @@ function boardOk(b: any): boolean {
   const count = (v: unknown) => Number.isFinite(v);
   const tile = (t: any) => text(t?.title, 100) && count(t.points) && text(t.img, 500) && count(t.have) && count(t.need) &&
     [t.done, t.wait, t.flipped].every((f) => f === undefined || f === true) && (t.description === undefined || text(t.description, 300)) &&
-    (t.rules === undefined || (Array.isArray(t.rules) && t.rules.length <= 20 && t.rules.every((r: unknown) => text(r, 200))));
+    (t.rules === undefined || (Array.isArray(t.rules) && t.rules.length <= 20 && t.rules.every((r: unknown) => text(r, 200)))) &&
+    some(t.options, 10, (o) => Array.isArray(o) && o.length <= 10 && o.every((x: any) => text(x?.label, 100) && count(x.have) && count(x.need) && some(x.items, 20, (i) => text(i?.name, 100) && count(i.have))));
   // bonus: tiles of the day with their day's from and to; events: the team's random events (both missing from an older main)
   const list = (v: unknown, max: number, ok: (x: any) => boolean) => v === undefined || (Array.isArray(v) && v.length <= max && v.every((x) => ok(x) && count(x.from) && count(x.to)));
+  const move = (x: any) => [x?.roll, x?.from, x?.landed, x?.to].every(Number.isInteger);
+  // the road (jumps, path and pawn are missing from an older main)
+  const some = (v: unknown, max: number, ok: (x: any) => boolean) => v === undefined || (Array.isArray(v) && v.length <= max && v.every(ok));
+  if (b?.snakes !== undefined)
+    return b.snakes === true && Number.isInteger(b.square) && Number.isInteger(b.squares) && Array.isArray(b.tiles) && b.tiles.length <= 1 && b.tiles.every(tile) &&
+      Array.isArray(b.moves) && b.moves.length <= 100 && b.moves.every(move) &&
+      some(b.jumps, 30, (j) => Number.isInteger(j?.from) && Number.isInteger(j?.to)) && some(b.path, 100, tile) &&
+      Array.isArray(b.teams) && b.teams.length <= 50 && b.teams.every((t: any) => text(t?.name, 50) && count(t.points) && text(t.where, 20) && (t.pawn === undefined || Number.isInteger(t.pawn)) && (t.own === undefined || t.own === true) && text(t.id, 50));
   return !!b && Number.isInteger(b.size) && b.size >= 1 && b.size <= 10 && [b.rowBonus, b.columnBonus].every((v) => v === undefined || count(v)) &&
     Array.isArray(b.tiles) && b.tiles.length === b.size * b.size && b.tiles.every(tile) &&
     list(b.bonus, 60, tile) && list(b.events, 10, (e) => text(e?.title, 100) && text(e.text, 300)) &&

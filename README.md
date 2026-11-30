@@ -90,8 +90,8 @@ After creating, every team gets two things. Each one has a **Copy** button:
 
 - **Team URL:** give this to *everyone* on that team. They paste it into the **Team URL** field
   in their Cabbingo plugin settings. That's all players need to do.
-- **Captain passcode:** give this *only* to the team's captain. They paste it into the
-  **Captain passcode** field in their plugin settings. Then a **Review** tab shows up in their side panel,
+- **Captain code:** give this *only* to the team's captain. They paste it into the
+  **Captain code** field in their plugin settings. Then a **Review** tab shows up in their side panel,
   where they approve or deny their team's drops and add proof for players on mobile.
 
 Kill count, skilling and XP count by themselves. Drops wait in Review until a captain approves them.
@@ -110,7 +110,7 @@ The schema command is safe to run again. It only adds what's missing and never r
 ## Something went wrong?
 
 - **"Wrong owner passcode"** in the side panel: run step 5 again with a new passcode, then use that one.
-- **"Wrong captain passcode"**: the captain pasted it wrong, or the team was removed. Copy it again from the Teams list.
+- **"Wrong captain code"**: the captain pasted it wrong, or the team was removed. Copy it again from the Teams list.
 - **Forgot your worker URL?** Log in at https://dash.cloudflare.com, go to **Workers & Pages** and click `cabbingo-bingo`.
 - **Costs:** a normal bingo stays well inside Cloudflare's free plan. You won't get billed unless you
   add a payment method and upgrade yourself.

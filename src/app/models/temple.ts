@@ -154,10 +154,15 @@ export const gameIcons = (board: PluginBoard): PluginBoard => ({
   ...board,
   tiles: board.tiles.map(gameTile),
   bonus: board.bonus.map(gameTile),
+  ...('path' in board && { path: board.path.map(gameTile) }),
 });
-const gameTile = <T extends { img: string; templeSkill?: number; counts?: string }>({ templeSkill, ...t }: T): Omit<T, 'templeSkill'> => {
+type GameGroup = { label: string; need: number; templeSkill?: number };
+const gameTile = <T extends { img: string; templeSkill?: number; counts?: string; options?: GameGroup[][] }>({ templeSkill, ...t }: T): Omit<T, 'templeSkill'> => {
   const skill = templeSkill === undefined ? undefined : TEMPLE_SKILLS.find(([n]) => n === templeSkill);
-  return { ...t, img: gameIcon(t.img), ...(skill && { counts: `${skill[1]} ${skill[2] === 'Skills' ? 'XP' : 'kills'}` }) };
+  return {
+    ...t, img: gameIcon(t.img), ...(skill && { counts: `${skill[1]} ${skill[2] === 'Skills' ? 'XP' : 'kills'}` }),
+    ...(t.options && { options: t.options.map((o) => o.map(({ templeSkill: n, ...g }) => ({ ...g, label: n === undefined ? g.label : templeGroupLabel({ count: g.need, templeSkill: n }) }))) }),
+  };
 };
 
 // The OSRS Wiki page for a name above where it is not the page of that name ('' = none); scripts/pictures.mjs takes

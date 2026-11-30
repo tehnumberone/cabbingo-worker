@@ -680,7 +680,7 @@ export function cleanGave(x: any, side: TileSide, players: string[]): ProofGave 
     return item && count(v) ? [[item, count(v)] as const] : [];
   });
   if (items.length) gave.items = Object.fromEntries(items);
-  if (!side.items?.length && (side.type === 'items' || side.type === 'value') && count(x.amount)) gave.amount = count(x.amount);
+  if (!side.items?.length && (side.type === 'items' || side.type === 'value' || side.type === 'kc') && count(x.amount)) gave.amount = count(x.amount);
   if (side.type === 'custom' && x.done) gave.done = true;
   const listed = new Map(players.map((name) => [rsnKey(name), name]));
   const by = [...new Set((Array.isArray(x.by) ? x.by : []).flatMap((name: unknown) => listed.get(rsnKey(String(name))) ?? []))] as string[];
@@ -1395,6 +1395,22 @@ export function sideDone(side: TileSide, p?: SideProgress): boolean {
   return sideObtained(side, p) >= sideAmount(side, p);
 }
 
+// A side's options as the plugin's window lists them, each with its groups (user, 2026-11-30); none on a side with one
+// option of one group, its items say it all. A TempleOSRS group's label is its number until gameIcons (temple.ts) names it.
+export function pluginOptions(side: TileSide, p?: SideProgress) {
+  const options = side.type === 'items' ? (side.options ?? []).map(shownGroups) : [];
+  if (options.length < 2 && (options[0]?.length ?? 0) < 2) return undefined;
+  return options.slice(0, 10).map((o) => o.slice(0, 10).map((g) => ({
+    label: (g.valueFrom ? valueLabel(g.valueFrom) : g.killsFrom ? `${g.killsFrom} kills` : g.items.length === 1 ? g.items[0] : g.templeSkill === undefined ? groupLabel(g) : '').slice(0, 100),
+    have: groupObtained(g, p),
+    need: groupAmount(g),
+    ...(g.templeSkill !== undefined && { templeSkill: g.templeSkill }),
+    ...(g.items.length && {
+      items: g.items.slice(0, 20).map((name) => ({ name: name.slice(0, 100), have: Number(p?.obtained.find((x) => x.name === name)?.obtained) || 0, ...(g.need?.[name] !== undefined && { need: g.need[name] }) })),
+    }),
+  })));
+}
+
 // The board as the Cabbingo plugin's in-game window shows it (DinkTeam.board): the team's own grid and every team's
 // points. Only the side each tile shows to its own team, so another team's flips never go out. wait: only drops
 // waiting for a captain finish it (waiting: progress with those drops added, withWaiting). Not for snakes and ladders.
@@ -1416,6 +1432,7 @@ export function pluginBoard(
     const sp = flipped ? p?.flip : p?.front;
     const wp = waiting[teamId]?.[t.id];
     const done = sideDone(side, sp);
+    const options = pluginOptions(side, sp);
     return {
       // the side's id as kcGoals names it, so the plugin can count a kill on the window before the server has it
       id: flipped ? `${t.id}:flip` : t.id,
@@ -1437,6 +1454,7 @@ export function pluginBoard(
           return { name: name.slice(0, 100), have: Number(sp?.obtained.find((o) => sameName(o.name, name))?.obtained) || 0, ...(need !== undefined && { need }) };
         }),
       }),
+      ...(options && { options }),
       // what a count tile counts: "Vorkath kills"; a TempleOSRS side's number, named by gameIcons (models/temple.ts)
       ...(side.type === 'kc' && side.killsFrom && { counts: `${side.killsFrom.slice(0, 100)} kills` }),
       ...(side.type === 'temple' && side.templeSkill !== undefined && { templeSkill: side.templeSkill }),
@@ -1462,7 +1480,40 @@ export function pluginBoard(
     ...(board.flipDisplay === 'everyone' && { flipsOpen: true as const }),
   };
 }
-export type PluginBoard = ReturnType<typeof pluginBoard>;
+// A roll as both workers pass it on for the plugin's window: squareName numbers (0 = Start, the last + 1 = End)
+export type PluginMove = { roll: number; from: number; landed: number; to: number };
+
+// Snakes and ladders: the whole road in the window (user, 2026-11-30): every square as a tile with the team's progress
+// on it (path; without a title on a blank start square, blankSquare), so a click on one shows its details, with the
+// snakes and ladders over it (jumps), the square the team stands on (no tile on Start and End), its rolls, newest first, and every team by place with its pawn's colour (pawn: its place in the
+// board's team list, PAWNS). moves: this team's, without undone ones.
+export function snakesBoard(
+  board: Parameters<typeof pluginBoard>[0] & Blank,
+  progress: Record<string, Record<string, Progress>>,
+  waiting: Record<string, Record<string, Progress>>,
+  teamId: string,
+  moves: PluginMove[],
+  now = Date.now(),
+) {
+  const end = board.tiles.length + 1, at = snakesAt(board, progress[teamId]).square;
+  const all = pluginBoard({ ...board, dailyTiles: [] }, progress, waiting, teamId, [], now);
+  return {
+    ...all,
+    tiles: all.tiles.slice(Math.max(0, at - 1), at),
+    snakes: true as const,
+    size: 1,
+    square: at,
+    squares: board.tiles.length,
+    jumps: (board.jumps ?? []).slice(0, 30).map(({ from, to }) => ({ from, to })),
+    path: all.tiles.map((t, i) => (blankSquare(board, i) ? { id: t.id, title: '', points: 0, img: '', have: 0, need: 0 } : t)),
+    moves: moves.slice(0, 100).map(({ roll, from, landed, to }) => ({ roll, from, landed, to })),
+    teams: snakesPlaces(board, progress).slice(0, 50).map((x) => ({
+      id: x.team.id.slice(0, 50), name: x.team.name.slice(0, 50), points: x.square,
+      where: x.square === end ? 'Finished' : x.square ? `Square ${x.square}` : 'Start', pawn: board.teams.findIndex((t) => t.id === x.team.id), ...(x.team.id === teamId && { own: true as const }),
+    })),
+  };
+}
+export type PluginBoard = ReturnType<typeof pluginBoard> | ReturnType<typeof snakesBoard>;
 
 // Another team's in-game board as a team's plugin may see it (GET /plugin/<key>/board/<team>): its grid, its tiles of
 // the day that have started (with its progress on them) and its random events (user, 2026-11-26: see how far the other
@@ -1708,6 +1759,9 @@ function activityDay(ms: number, now: number): string {
   return savedWhen(ms, now, 'Today ');
 }
 
+// "1 Dec, 18:00": a start or an end, in the viewer's own time
+export const dayTime = (date: string | number) => new Date(date).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
 // "today 14:05" or "5 Oct 14:05": when a team's notes were saved. today: what a time of today starts with.
 export function savedWhen(ms?: number | null, now = Date.now(), today = 'today '): string {
   if (!ms) return '';
@@ -1928,6 +1982,21 @@ export function snakesMove(board: Pick<Board, 'squares' | 'jumps' | 'ladderTask'
 export const landedProgress = (board: Pick<Board, 'resetOnLand'>, prev: Progress | undefined, at: number): Progress =>
   board.resetOnLand || !prev ? { ...emptyProgress(), landedAt: at } : { ...prev, landedAt: at };
 
+// The squares an undone roll landed on, as they go back (tile id -> Progress). prev: what moves.prev kept, a list in the
+// order the team landed on them, so the first entry of a square wins; null: a roll from before it was kept, which loses
+// its landing only.
+export function undoneSquares(board: Pick<Board, 'tiles'>, progress: Record<string, Progress>, move: { landed_sq: number; to_sq: number; prev: string | null }): Record<string, Progress> {
+  if (move.prev)
+    return Object.fromEntries((JSON.parse(move.prev) as { tileId: string; p: Progress | null }[]).reverse().map(({ tileId, p }) => [tileId, p ?? emptyProgress()]));
+  const n = board.tiles.length;
+  return Object.fromEntries([...new Set([move.landed_sq, move.to_sq])].flatMap((square) => {
+    const tile = board.tiles[Math.min(square, n) - 1], p = tile && progress[tile.id];
+    if (!p) return [];
+    const { landedAt, endAt, ...rest } = p;
+    return [[tile.id, square > n ? { ...rest, landedAt } : rest]];
+  }));
+}
+
 // A play-test (user, 2026-11-12): a team plays the path many times with random rolls, by the worker's own moves. How
 // many rolls and how many squares it finishes on the way to End: the middle game and the middle 80% (10th to 90th).
 // Every square landed on is finished, a task start square before its jump too; one landed on again counts again only
@@ -1986,7 +2055,7 @@ export function randomJumps(squares: number, rand = Math.random): Jump[] {
 }
 
 // Snakes and ladders places: furthest along first; at the same square, whoever got there first.
-export function snakesPlaces(board: Pick<Board, 'tiles' | 'startDate' | 'teams'>, progress: Record<string, Record<string, Progress>>) {
+export function snakesPlaces<T extends Pick<Team, 'id'>>(board: Pick<Board, 'tiles' | 'startDate'> & { teams: T[] }, progress: Record<string, Record<string, Progress>>) {
   const at = board.teams.map((t) => ({ team: t, ...snakesAt(board, progress[t.id]) }));
   at.sort((a, b) => b.square - a.square || a.since - b.since);
   return at.map((x) => ({ ...x, place: 1 + at.filter((o) => o.square > x.square).length }));

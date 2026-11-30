@@ -40,7 +40,7 @@ export interface DinkTeam {
   // the team's random events with gear or inventory rules that have not ended: the plugin shows an infobox while
   // the player breaks one, from..to
   events?: ({ title: string; icon?: string; from: number; to: number } & GearRules)[];
-  // the plugin's in-game board: the team's own grid and every team's points (pluginBoard); missing for snakes and ladders
+  // the plugin's in-game board: the team's own grid and every team's points (pluginBoard), or its square and rolls (snakesBoard)
   board?: PluginBoard;
 }
 export interface DryGoal {

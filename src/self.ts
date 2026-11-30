@@ -298,6 +298,8 @@ function add(p: Progress, name: string, quantity: number) {
   else if (quantity > 0) p.front.obtained.push({ name, obtained: quantity });
 }
 
+export const selfNames = () => Response.json({ items: ITEMS, monsters: [...Object.keys(DROP_TABLES), ...RAID_MODES].sort() }, { headers: { 'Cache-Control': 'public, max-age=86400' } });
+
 // The owner's and captains' routes; null when the path is not one of them
 export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p: string): Promise<Response | null> {
   const one = /^\/self\/(\d+)$/.exec(p);
@@ -364,8 +366,7 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
 
   // The names the side panel suggests, the same lists as the site's tile editor: items (name -> id) and the bosses,
   // raids and monsters a Kill count tile can count. Public data, read once per panel.
-  if (p === '/self/names' && req.method === 'GET')
-    return Response.json({ items: ITEMS, monsters: [...Object.keys(DROP_TABLES), ...RAID_MODES].sort() }, { headers: { 'Cache-Control': 'public, max-age=86400' } });
+  if (p === '/self/names' && req.method === 'GET') return selfNames();
 
   // A captain's proof for one of the team's tiles (a player on mobile has no plugin): a screenshot link and what it
   // shows, counted at once like an approval. It lands under Reviewed, where Undo takes it off again.
@@ -486,5 +487,5 @@ export async function selfRoute(req: Request, env: Env, ctx: ExecutionContext, p
 // ponytail: tries every team of every bingo; a passcode index when a worker holds hundreds of teams
 async function captain(req: Request, env: Env): Promise<{ s: Stored; link: Link } | Response> {
   for (const s of await all(env)) for (const link of s.links) if (await secretOk(req, link.passcode)) return { s, link };
-  return json({ error: 'Wrong captain passcode' }, 401);
+  return json({ error: 'Wrong captain code' }, 401);
 }

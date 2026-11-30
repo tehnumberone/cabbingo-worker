@@ -4,7 +4,7 @@
 // dependency-free: both workers import it.
 import {
   Board, FiredEvent, Progress, SkillGoal, activeSide, sideDone, Team, Tile, TileSide, bigDrop, cleanGearRules, dayStart, diagonals, doneGoals, dropSide, emptyProgress, firedEffects,
-  hasGearRules, kcGoals, lineBonus, pluginBoard, rsnKey, sameName, skillGoals, skillOf, sourcesOf, teamItems, teamSkill, teamSources, tilesForItem, tilesForValue, totalPoints,
+  hasGearRules, kcGoals, lineBonus, pluginBoard, PluginMove, snakesAt, snakesBoard, rsnKey, sameName, skillGoals, skillOf, sourcesOf, teamItems, teamSkill, teamSources, tilesForItem, tilesForValue, totalPoints,
 } from './bingo';
 import { DinkTeam, DRY_GOALS_MAX, DryGoal } from './dink';
 import { gameIcons } from './temple';
@@ -48,9 +48,10 @@ export type PluginLink = { key: string; team_id: string; webhook: string; log_we
 
 // Every linked team of a bingo as the plugin's copy keeps it. progress: with TempleOSRS tiles worked in already;
 // waiting: the same with the drops that wait for a captain added (withWaiting); fired: the random events that went off.
+// moves: snakes and ladders, each team's rolls (team id -> newest first, without undone ones).
 export function pluginTeams(
   config: PluginConfig, end: number, progress: Record<string, Record<string, Progress>>, waiting: Record<string, Record<string, Progress>>,
-  fired: FiredEvent[], links: PluginLink[], now = Date.now(),
+  fired: FiredEvent[], links: PluginLink[], now = Date.now(), moves: Record<string, PluginMove[]> = {},
 ): DinkTeam[] {
   const teams: DinkTeam[] = [];
   const lower = (items: string[]) => items.map((i) => i.toLowerCase());
@@ -83,15 +84,17 @@ export function pluginTeams(
       const side: TileSide = flip ? tile.flip! : tile;
       return { id, title: side.title.slice(0, 100), points: flip ? tile.points * 2 : tile.points, ...(side.description && { description: side.description.slice(0, 300) }) };
     }),
-    ...[
+    // snakes and ladders has no rows, columns or diagonals; the team on End: "Snakes and ladders finished!"
+    ...(config.mode === 'snakes' && snakesAt(config, p).square > config.tiles.length ? [{ id: 'snakes', title: 'Snakes and ladders', points: 0 }] : []),
+    ...(config.mode === 'snakes' ? [] : [
       ...Array.from({ length: n }, (_, i) => [
         { id: `row:${i}`, title: `Row ${i + 1}`, points: lineBonus(config, config.tiles.slice(i * n, i * n + n), p, config.rowBonus) },
         { id: `col:${i}`, title: `Column ${i + 1}`, points: lineBonus(config, config.tiles.filter((_, j) => j % n === i), p, config.columnBonus) },
       ]).flat(),
       // and each diagonal (diag:0 from the top left, diag:1 from the top right) when the bingo has a diagonal bonus
       ...diagonals(config).map((line, i) => ({ id: `diag:${i}`, title: i ? 'Diagonal from the top right' : 'Diagonal from the top left', points: lineBonus(config, line, p, config.diagonalBonus ?? 0) })),
-    ].filter((l) => l.points > 0),
-    // every grid tile done: the plugin shows "Bingo completed!" with the team's total in place of the line popups
+    ]).filter((l) => l.points > 0),
+    // every grid tile done: the plugin shows "Bingo finished!" with the team's total in place of the line popups
     // (user, 2026-11-15). Not for snakes and ladders, which has no grid to fill.
     ...(config.mode !== 'snakes' && config.tiles.every((t) => { const side = activeSide(t, p[t.id]); return sideDone(side, side === t ? p[t.id]?.front : p[t.id]?.flip); })
       ? [{ id: 'bingo', title: 'Bingo', points: Math.round(totalPoints(config, p)) }]
@@ -135,8 +138,8 @@ export function pluginTeams(
       name: config.title.slice(0, 100),
       finished: [...finishedOf(progress[d.team_id] ?? {}), ...finishedOf(waiting[d.team_id] ?? {}).map((f) => ({ ...f, wait: true as const }))]
         .filter((f, i, all) => all.findIndex((g) => g.id === f.id) === i),
-      // the plugin's in-game board (not for snakes and ladders: no grid)
-      ...(config.mode !== 'snakes' && { board: gameIcons(pluginBoard(config, progress, waiting, d.team_id, fired, now)) }),
+      // the plugin's in-game board; snakes and ladders: the team's square and rolls
+      board: gameIcons(config.mode === 'snakes' ? snakesBoard(config, progress, waiting, d.team_id, moves[d.team_id] ?? [], now) : pluginBoard(config, progress, waiting, d.team_id, fired, now)),
     });
   }
   return teams;

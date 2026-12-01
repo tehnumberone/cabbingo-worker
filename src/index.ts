@@ -245,6 +245,20 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return json({ ...viewedBoard(own, JSON.parse(other.board), !!own.flipsOpen || Date.now() > viewer.ends), lines });
   }
 
+  // Roll in the plugin's snakes and ladders window: the main worker checks the player and rolls (/dink/roll)
+  if ((g = p.match(/^\/plugin\/([\w-]+)\/roll$/)) && req.method === 'POST') {
+    const team = await env.DB.prepare('SELECT board_id, team_id FROM teams WHERE key = ?').bind(g[1]).first<Pick<TeamRow, 'board_id' | 'team_id'>>();
+    if (!team || selfMode(env)) return json({ error: 'Not found' }, 404);
+    const input = await req.json<{ rsn?: unknown }>().catch(() => null);
+    if (typeof input?.rsn !== 'string' || input.rsn.length > 12) return json({ error: 'You may not roll for this team' }, 403);
+    const r = await fetch(`${env.MAIN_URL}/dink/roll`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.DINK_SECRET}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ boardId: team.board_id, teamId: team.team_id, rsn: input.rsn }),
+    });
+    return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json' } });
+  }
+
   // A plugin's live line (push.ts): told when the team finishes a side, so it asks for its team at once
   if ((g = p.match(/^\/plugin\/([\w-]+)\/push$/)) && req.method === 'GET') {
     if (!env.PUSH) return json({ error: 'Not found' }, 404);
@@ -744,12 +758,12 @@ function boardOk(b: any): boolean {
   // bonus: tiles of the day with their day's from and to; events: the team's random events (both missing from an older main)
   const list = (v: unknown, max: number, ok: (x: any) => boolean) => v === undefined || (Array.isArray(v) && v.length <= max && v.every((x) => ok(x) && count(x.from) && count(x.to)));
   const move = (x: any) => [x?.roll, x?.from, x?.landed, x?.to].every(Number.isInteger);
-  // the road (jumps, path and pawn are missing from an older main)
+  // the road (jumps, path, pawn and rollers are missing from an older main)
   const some = (v: unknown, max: number, ok: (x: any) => boolean) => v === undefined || (Array.isArray(v) && v.length <= max && v.every(ok));
   if (b?.snakes !== undefined)
     return b.snakes === true && Number.isInteger(b.square) && Number.isInteger(b.squares) && Array.isArray(b.tiles) && b.tiles.length <= 1 && b.tiles.every(tile) &&
       Array.isArray(b.moves) && b.moves.length <= 100 && b.moves.every(move) &&
-      some(b.jumps, 30, (j) => Number.isInteger(j?.from) && Number.isInteger(j?.to)) && some(b.path, 100, tile) &&
+      some(b.jumps, 30, (j) => Number.isInteger(j?.from) && Number.isInteger(j?.to)) && some(b.path, 100, tile) && some(b.rollers, 500, (r) => text(r, 12)) &&
       Array.isArray(b.teams) && b.teams.length <= 50 && b.teams.every((t: any) => text(t?.name, 50) && count(t.points) && text(t.where, 20) && (t.pawn === undefined || Number.isInteger(t.pawn)) && (t.own === undefined || t.own === true) && text(t.id, 50));
   return !!b && Number.isInteger(b.size) && b.size >= 1 && b.size <= 10 && [b.rowBonus, b.columnBonus].every((v) => v === undefined || count(v)) &&
     Array.isArray(b.tiles) && b.tiles.length === b.size * b.size && b.tiles.every(tile) &&

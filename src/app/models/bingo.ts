@@ -1486,7 +1486,7 @@ export type PluginMove = { roll: number; from: number; landed: number; to: numbe
 // Snakes and ladders: the whole road in the window (user, 2026-11-30): every square as a tile with the team's progress
 // on it (path; without a title on a blank start square, blankSquare), so a click on one shows its details, with the
 // snakes and ladders over it (jumps), the square the team stands on (no tile on Start and End), its rolls, newest first, and every team by place with its pawn's colour (pawn: its place in the
-// board's team list, PAWNS). moves: this team's, without undone ones.
+// board's team list, PAWNS). moves: this team's, without undone ones; rollers: the players who may roll for it.
 export function snakesBoard(
   board: Parameters<typeof pluginBoard>[0] & Blank,
   progress: Record<string, Record<string, Progress>>,
@@ -1494,6 +1494,7 @@ export function snakesBoard(
   teamId: string,
   moves: PluginMove[],
   now = Date.now(),
+  rollers: string[] = [],
 ) {
   const end = board.tiles.length + 1, at = snakesAt(board, progress[teamId]).square;
   const all = pluginBoard({ ...board, dailyTiles: [] }, progress, waiting, teamId, [], now);
@@ -1507,6 +1508,7 @@ export function snakesBoard(
     jumps: (board.jumps ?? []).slice(0, 30).map(({ from, to }) => ({ from, to })),
     path: all.tiles.map((t, i) => (blankSquare(board, i) ? { id: t.id, title: '', points: 0, img: '', have: 0, need: 0 } : t)),
     moves: moves.slice(0, 100).map(({ roll, from, landed, to }) => ({ roll, from, landed, to })),
+    rollers: rollers.slice(0, 500).map((n) => rsnKey(n).slice(0, 12)), // (a RuneScape name has 12 letters at most)
     teams: snakesPlaces(board, progress).slice(0, 50).map((x) => ({
       id: x.team.id.slice(0, 50), name: x.team.name.slice(0, 50), points: x.square,
       where: x.square === end ? 'Finished' : x.square ? `Square ${x.square}` : 'Start', pawn: board.teams.findIndex((t) => t.id === x.team.id), ...(x.team.id === teamId && { own: true as const }),

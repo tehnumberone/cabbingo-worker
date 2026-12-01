@@ -48,10 +48,12 @@ export type PluginLink = { key: string; team_id: string; webhook: string; log_we
 
 // Every linked team of a bingo as the plugin's copy keeps it. progress: with TempleOSRS tiles worked in already;
 // waiting: the same with the drops that wait for a captain added (withWaiting); fired: the random events that went off.
-// moves: snakes and ladders, each team's rolls (team id -> newest first, without undone ones).
+// moves: snakes and ladders, each team's rolls (team id -> newest first, without undone ones); rollers: the players who
+// may roll for each team (team id -> names).
 export function pluginTeams(
   config: PluginConfig, end: number, progress: Record<string, Record<string, Progress>>, waiting: Record<string, Record<string, Progress>>,
   fired: FiredEvent[], links: PluginLink[], now = Date.now(), moves: Record<string, PluginMove[]> = {},
+  rollers: Record<string, string[]> = {},
 ): DinkTeam[] {
   const teams: DinkTeam[] = [];
   const lower = (items: string[]) => items.map((i) => i.toLowerCase());
@@ -139,7 +141,7 @@ export function pluginTeams(
       finished: [...finishedOf(progress[d.team_id] ?? {}), ...finishedOf(waiting[d.team_id] ?? {}).map((f) => ({ ...f, wait: true as const }))]
         .filter((f, i, all) => all.findIndex((g) => g.id === f.id) === i),
       // the plugin's in-game board; snakes and ladders: the team's square and rolls
-      board: gameIcons(config.mode === 'snakes' ? snakesBoard(config, progress, waiting, d.team_id, moves[d.team_id] ?? [], now) : pluginBoard(config, progress, waiting, d.team_id, fired, now)),
+      board: gameIcons(config.mode === 'snakes' ? snakesBoard(config, progress, waiting, d.team_id, moves[d.team_id] ?? [], now, rollers[d.team_id]) : pluginBoard(config, progress, waiting, d.team_id, fired, now)),
     });
   }
   return teams;

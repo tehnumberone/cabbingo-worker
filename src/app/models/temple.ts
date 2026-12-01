@@ -66,6 +66,7 @@ export const RAID_MODES: readonly string[] = ['Chambers of Xeric Challenge Mode'
 // boss that is two (the Royal Titans: you take one titan's loot). Every other boss is documented under its own name.
 export const DROPS_PAGE: Readonly<Record<string, string | string[]>> = {
   'The Royal Titans': ['Branda the Fire Queen', 'Eldric the Ice King'],
+  Hueycoatl: 'The Hueycoatl',
   'Barrows Chests': 'Chest (Barrows)',
   'Lunar Chests': 'Lunar Chest',
   'Chambers of Xeric': 'Ancient chest',

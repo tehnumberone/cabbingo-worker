@@ -16,8 +16,8 @@
 //
 // A fourth copy (wrangler.backup.toml, its own account) keeps the posts the other two could not count because
 // their database failed (keep), and hands them back to them (/replay) every minute until they are counted.
-import { ANY_PET, PVP, gearRulesOk, isSkill, itemKey, rsnKey, sourceKey, viewedBoard, WRAP_NUMBER_ITEMS_MAX, WRAP_NUMBERS_MAX, WrapNumberCounts } from './app/models/bingo';
-import { canGive, DinkTeam, DRY_GOALS_MAX, DryGoal, discordImageLink, discordWebhookOk, killStats, LootPost, lootLoggerPost, lootSource, matchSql } from './app/models/dink';
+import { ANY_PET, PVP, gearRulesOk, isSkill, itemKey, lootSource, rsnKey, sourceKey, viewedBoard, WRAP_NUMBER_ITEMS_MAX, WRAP_NUMBERS_MAX, WrapNumberCounts } from './app/models/bingo';
+import { canGive, DinkTeam, DRY_GOALS_MAX, DryGoal, discordImageLink, discordWebhookOk, killStats, LootPost, lootLoggerPost, matchSql } from './app/models/dink';
 import { BOSS_BY_SOURCE, SOURCE_BY_PAGE } from './app/models/temple';
 import { BOSS_UNIQUES } from './boss-uniques';
 import { secretOk } from './secret';
@@ -822,7 +822,7 @@ function lootKill(team: TeamRow, payload: any, time = Date.now()) {
   const now = wants(team, time);
   if (!loot?.rsn || !now.playing(loot.rsn)) return null;
   const value = killValue(loot.items);
-  const source = sourceKey(loot.source);
+  const source = sourceKey(lootSource(loot.source)); // as Dink's kills are kept, so one kill both post counts once
   const counts = source !== 'pvp' && now.sources[source] !== undefined && value >= now.sources[source];
   return { loot: { ...loot, rsn: loot.rsn }, value, source, counts };
 }

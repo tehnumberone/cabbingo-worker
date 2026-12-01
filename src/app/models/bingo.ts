@@ -146,7 +146,8 @@ export function kcGoals(board: Pick<Board, 'tiles' | 'dailyTiles' | 'startDate' 
     return killGoals(side).flatMap((g) => {
       const left = g.amount - (Number(sp?.obtained.find((o) => o.name === g.entry)?.obtained) || 0);
       if (left <= 0) return []; // an "and" option whose kills are in
-      return [{ id: g.entry === TOTAL_ENTRY ? id : `${id}#${g.from}`, title: side.title.slice(0, 100), source: g.from, left, marks: kcMarks(g.amount, left), ...(side.food && { food: side.food }), ...(side.potions && { potions: side.potions }), ...cleanGearRules(side), ...when }];
+      // a goal per loot name of the boss, all with one id: the plugin adds kills up per id
+      return (bossLoot(g.from)?.game ?? [g.from]).map((source) => ({ id: g.entry === TOTAL_ENTRY ? id : `${id}#${g.from}`, title: side.title.slice(0, 100), source, left, marks: kcMarks(g.amount, left), ...(side.food && { food: side.food }), ...(side.potions && { potions: side.potions }), ...cleanGearRules(side), ...when }));
     });
   });
 }
@@ -199,14 +200,43 @@ export const valueEntry = (from: string) => `Drop value:${from}`;
 // Sources compare without case, like item names; PVP becomes 'pvp'.
 export const sourceKey = (from: string) => from.trim().toLowerCase();
 
+// Bosses whose loot RuneLite's loot tracker names after someone else. boss: as the tile editor lists it; game: the
+// loot tracker's names, all the plugin ever sees; also: Dink's own name for it.
+const BOSS_LOOT: readonly { boss: string; game: readonly string[]; also?: readonly string[] }[] = [
+  { boss: 'Grotesque Guardians', game: ['Dusk'] },
+  { boss: 'The Royal Titans', game: ['Branda the Fire Queen', 'Eldric the Ice King'] },
+  { boss: 'The Gauntlet', game: ['Crystalline Hunllef'] },
+  { boss: 'The Corrupted Gauntlet', game: ['Corrupted Hunllef'], also: ['Corrupted Gauntlet'] },
+  { boss: 'Hueycoatl', game: ['The Hueycoatl'] },
+];
+const hasName = (names: readonly string[], name: string) => names.some((n) => sourceKey(n) === sourceKey(name));
+// The boss a tile names, when its loot comes under another name.
+const bossLoot = (from: string) => BOSS_LOOT.find((b) => hasName([b.boss, ...(b.also ?? [])], from));
+// Every name a tile can have for a drop's source: its own and its boss's.
+const sourceNames = (source: string): string[] => {
+  const b = BOSS_LOOT.find((x) => hasName([x.boss, ...x.game, ...(x.also ?? [])], source));
+  return b ? [source, b.boss, ...(b.also ?? [])] : [source];
+};
+
+// A kill's source as the gp lists and Bingo Wrapped keep it: Dink names a raid's mode ("Tombs of Amascut: Expert
+// Mode", "Chambers of Xeric Challenge Mode") where Loot Logger and the plugin name the raid, and a boss goes by its
+// own name (BOSS_LOOT), so the tally sees one kill two plugins post as one.
+export const lootSource = (source: string): string => {
+  const name = source.trim().replace(/(:\s*(entry|expert|hard) mode|\s+challenge mode)$/i, '');
+  return BOSS_LOOT.find((b) => hasName([...b.game, ...(b.also ?? [])], name))?.boss ?? name;
+};
+
 // Whether a drop's source is one a side takes (TileSide.itemsFrom). Names compare without case; * stands for
 // anything, so "Vardorvis*" also takes "Vardorvis (Awakened)" and plain "Vardorvis" only takes Vardorvis.
 // A drop without a source (a captain's own count) is not checked.
-export const fromSource = (side: Pick<TileSide, 'itemsFrom'>, source?: string | null): boolean =>
-  !side.itemsFrom || source == null ||
-  side.itemsFrom.some((f) =>
-    new RegExp('^' + sourceKey(f).split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(sourceKey(source))
-  );
+export const fromSource = (side: Pick<TileSide, 'itemsFrom'>, source?: string | null): boolean => {
+  if (!side.itemsFrom || source == null) return true;
+  const names = sourceNames(source).map(sourceKey);
+  return side.itemsFrom.some((f) => {
+    const fits = new RegExp('^' + sourceKey(f).split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+    return names.some((n) => fits.test(n));
+  });
+};
 
 interface ValueGoal {
   from: string;
@@ -846,10 +876,14 @@ export const dinkFloor = (board: Pick<Board, 'tiles' | 'dailyTiles' | 'dropMin'>
 export const pvpFloor = (board: Pick<Board, 'tiles' | 'dailyTiles'>): number | undefined => sourcesOf(allSides(board))['pvp'];
 export const hasValueGoals = (board: Pick<Board, 'tiles' | 'dailyTiles'>): boolean => allSides(board).some((s) => valueGoals(s).length > 0);
 
-// The sources of these sides' value goals, each with the smallest drop that counts: sourceKey -> gp.
+// The sources of these sides' value goals, each with the smallest drop that counts: sourceKey -> gp. A boss is in it
+// under every name its loot can come in as (BOSS_LOOT).
 export function sourcesOf(sides: TileSide[]): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const g of sides.flatMap(valueGoals)) out[sourceKey(g.from)] = Math.min(out[sourceKey(g.from)] ?? Infinity, valueFloor(g));
+  for (const g of sides.flatMap(valueGoals)) {
+    const b = bossLoot(g.from);
+    for (const name of [g.from, ...(b ? [b.boss, ...b.game, ...(b.also ?? [])] : [])]) out[sourceKey(name)] = Math.min(out[sourceKey(name)] ?? Infinity, valueFloor(g));
+  }
   return out;
 }
 
@@ -862,7 +896,7 @@ export const tilesForValue = (
   board: Pick<Board, 'tiles' | 'dailyTiles' | 'startDate' | 'flipDropsBefore'>, progress: TeamProgress, source: string, value: number, now = Date.now()
 ): { tile: Tile; entry: string }[] =>
   dropTiles(board, now, progress).flatMap((tile) => {
-    const goal = valueGoals(dropSide(board, tile, progress[tile.id], now)).find((g) => sourceKey(g.from) === sourceKey(source) && value >= valueFloor(g));
+    const goal = valueGoals(dropSide(board, tile, progress[tile.id], now)).find((g) => hasName(sourceNames(source), g.from) && value >= valueFloor(g));
     return goal ? [{ tile, entry: goal.entry }] : [];
   });
 

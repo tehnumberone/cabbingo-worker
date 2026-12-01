@@ -125,14 +125,6 @@ const GIVES: [RegExp, RegExp][] = [
 export const canGive = (source: string, item: string): boolean =>
   !GIVES.some(([from, gives]) => from.test(source.trim()) && !gives.test(item.trim()));
 
-// A Dink kill's source as Loot Logger names it, so the tally sees one kill both plugins post as one: Dink names a
-// raid's mode ("Tombs of Amascut: Expert Mode", "Chambers of Xeric Challenge Mode") and the Royal Titan whose loot
-// was taken; Loot Logger names the raid, and the Royal Titans are one boss.
-export const lootSource = (dinkSource: string): string =>
-  /^(branda the fire queen|eldric the ice king)$/i.test(dinkSource.trim())
-    ? 'The Royal Titans'
-    : dinkSource.trim().replace(/(:\s*(entry|expert|hard) mode|\s+challenge mode)$/i, '');
-
 // What one kill adds to a player's numbers on Bingo Wrapped, besides its gp and the kill itself. items: the loot,
 // worth = the whole stack in gp when known. raid: it is a raid's chest (RAIDS in models/temple.ts). uniques: the lower
 // case items that are uniques of its source (BOSS_UNIQUES in drop-worker/src/boss-uniques.ts). Coins and platinum tokens are coins, never items; best is the biggest other stack.

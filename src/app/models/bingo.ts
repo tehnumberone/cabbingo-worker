@@ -384,11 +384,12 @@ export interface Activity {
   tileId: string;
   flip?: boolean;
   who: string;
-  kind: 'drop' | 'log' | 'temple';
+  kind: 'drop' | 'log' | 'temple' | 'kc'; // kc: a player's kills that went into a team session, never in the list
   items?: { name: string; quantity: number }[];
   gp?: number;
   done?: boolean;
   from?: number; // ms: the first drop of a gp session (gp is their sum, at the last one)
+  by?: Record<string, number>; // a team session (who ''): each player's kills or gp in it
   at: number; // ms
 }
 
@@ -1766,12 +1767,19 @@ export function activityStanding(board: Pick<Board, 'tiles' | 'dailyTiles'>, pro
   });
 }
 
-// What an entry of Recent activity says after the name: "got 2 x Venator shard", "looted 14.2M gp", "completed the tile".
-// A finish that was taken back and added nothing else: "progressed the tile".
+// Who added how much to a team session, most first: "8 kills", "28M gp"
+export function activityBy(a: Pick<Activity, 'by' | 'gp'>): { name: string; amount: string }[] {
+  return Object.entries(a.by ?? {}).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1])
+    .map(([name, n]) => ({ name, amount: a.gp !== undefined ? `${shortNumber(n, 1e3)} gp` : `${n.toLocaleString('en-US')} kill${n === 1 ? '' : 's'}` }));
+}
+
+// What an entry of Recent activity says after the name: "got 2 x Venator shard", "got 14 Zulrah kills", "looted 14.2M gp",
+// "completed the tile". A finish that was taken back and added nothing else: "progressed the tile".
 export function activityText(a: Pick<Activity, 'kind' | 'items' | 'gp' | 'done'>): string {
   if (a.done) return 'completed the tile';
   if (!a.items?.length && !a.gp) return 'progressed the tile';
-  const items = (a.items ?? []).map((i) => (i.quantity === 1 ? i.name : `${i.quantity.toLocaleString('en-US')} x ${i.name}`));
+  const count = (n: number) => n.toLocaleString('en-US');
+  const items = (a.items ?? []).map((i) => (/ kill$/.test(i.name) ? `${count(i.quantity)} ${i.name}${i.quantity === 1 ? '' : 's'}` : i.quantity === 1 ? i.name : `${count(i.quantity)} x ${i.name}`));
   if (a.gp) items.push(`${shortNumber(a.gp, 1e3)} gp`);
   return `${a.kind === 'drop' ? (a.items?.length ? 'got' : 'looted') : 'logged'} ${items.join(', ')}`;
 }
